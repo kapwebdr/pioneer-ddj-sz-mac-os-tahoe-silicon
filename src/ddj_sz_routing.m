@@ -1,9 +1,9 @@
 /*
  * ddj-sz-routing
  *
- * Native macOS tool that restores Serato DVS USB routing on Pioneer-style
- * mixers. The DDJ-SZ profile ships built-in. Other devices can be added as
- * JSON profiles; learn mode never guesses USB writes.
+ * Native macOS tool that restores Serato DVS and Record Mix USB routing on
+ * Pioneer-style mixers. The DDJ-SZ profile ships built-in. Other devices can
+ * be added as JSON profiles; learn mode never guesses USB writes.
  *
  * Pioneer mixer-select protocol (from PioneerDDJSetup):
  *   SET  bmRequestType=0x40  bRequest=0x03  wIndex=0x8002  wLength=0
@@ -142,6 +142,9 @@ static NSDictionary *builtinDDJSZProfile(void)
         @"dvs": @[
             @{ @"slot": @"CH3", @"label": @"Control Tone PHONO", @"wValue": @"0x0303", @"expect_index": @0 },
             @{ @"slot": @"CH4", @"label": @"Control Tone PHONO", @"wValue": @"0x0403", @"expect_index": @0 }
+        ],
+        @"record": @[
+            @{ @"slot": @"USB 9-10", @"label": @"MIX(REC OUT)", @"wValue": @"0x050a", @"expect_index": @0 }
         ]
     };
 }
@@ -192,6 +195,15 @@ static NSDictionary *allProfiles(void)
                      (uint16_t)parseNumber(builtin[@"product_id"], 0))] = builtin;
     addProfilesFromDirectory(byKey, bundledProfileDirectory());
     addProfilesFromDirectory(byKey, userProfileDirectory());
+
+    NSString *szKey = profileKey((uint16_t)parseNumber(builtin[@"vendor_id"], 0),
+                                 (uint16_t)parseNumber(builtin[@"product_id"], 0));
+    NSDictionary *sz = byKey[szKey];
+    if (sz && (![sz[@"record"] isKindOfClass:[NSArray class]] || [sz[@"record"] count] == 0)) {
+        NSMutableDictionary *merged = [sz mutableCopy];
+        merged[@"record"] = builtin[@"record"];
+        byKey[szKey] = merged;
+    }
     return byKey;
 }
 
@@ -540,13 +552,22 @@ static BOOL profileSet(USBSession *session, NSDictionary *profile, uint16_t wVal
                       error);
 }
 
-static NSArray *dvsWrites(NSDictionary *profile)
+static NSArray *writesForKey(NSDictionary *profile, NSString *key)
 {
     NSMutableArray *writes = [NSMutableArray array];
-    for (NSDictionary *entry in profile[@"dvs"]) {
+    for (NSDictionary *entry in profile[key]) {
         if (parseNumber(entry[@"wValue"], 0) != 0) {
             [writes addObject:entry];
         }
+    }
+    return writes;
+}
+
+static NSArray *writesForKeys(NSDictionary *profile, NSArray<NSString *> *keys)
+{
+    NSMutableArray *writes = [NSMutableArray array];
+    for (NSString *key in keys) {
+        [writes addObjectsFromArray:writesForKey(profile, key)];
     }
     return writes;
 }
@@ -581,6 +602,15 @@ static void printRouting(NSDictionary *profile, const uint8_t *buffer, uint16_t 
                 parseNumber(dvs[@"expect_index"], 255) == index) {
                 mark = "  [DVS]";
                 break;
+            }
+        }
+        if (mark[0] == '\0') {
+            for (NSDictionary *rec in profile[@"record"]) {
+                if ([rec[@"slot"] isEqualToString:slotName] &&
+                    parseNumber(rec[@"expect_index"], 255) == index) {
+                    mark = "  [REC]";
+                    break;
+                }
             }
         }
         printf("  %-10s  %s%s\n", slotName.UTF8String, label.UTF8String, mark);
@@ -664,13 +694,14 @@ static void printUsage(const char *argv0)
 {
     fprintf(stderr,
             "Usage:\n"
-            "  %s                 apply DVS routing for the connected profiled device\n"
-            "  %s dvs             same as above\n"
+            "  %s                 apply DVS + Record Mix (USB 9-10 MIX/REC OUT)\n"
+            "  %s dvs             apply DVS routing only\n"
+            "  %s record          apply Record Mix: USB 9-10 → MIX(REC OUT)\n"
             "  %s status          read current USB input routing\n"
             "  %s learn           extract official Pioneer tables and write a profile\n"
             "  %s learn extract   write profiles for every device found in PioneerDDJSetup\n"
             "  %s help            show this help\n",
-            argv0, argv0, argv0, argv0, argv0, argv0);
+            argv0, argv0, argv0, argv0, argv0, argv0, argv0);
 }
 
 static BOOL openPreferred(USBSession *session, USBDeviceInfo *info, NSDictionary **profile, NSError **error)
@@ -732,7 +763,7 @@ static int cmdStatus(void)
     return 0;
 }
 
-static int cmdDVS(void)
+static int cmdApply(NSArray<NSString *> *keys, const char *heading, const char *successMsg)
 {
     USBSession session;
     USBDeviceInfo info;
@@ -743,9 +774,10 @@ static int cmdDVS(void)
         return 1;
     }
 
-    NSArray *writes = dvsWrites(profile);
+    NSArray *writes = writesForKeys(profile, keys);
     if (writes.count == 0) {
-        fprintf(stderr, "error: profile '%s' has no DVS write values.\n", [profile[@"name"] UTF8String]);
+        fprintf(stderr, "error: profile '%s' has no official write values for this command.\n",
+                [profile[@"name"] UTF8String]);
         fprintf(stderr, "Run 'learn' and enter confirmed wValues from official software or a capture.\n");
         fprintf(stderr, "This tool will not invent USB writes.\n");
         usbClose(&session);
@@ -754,7 +786,7 @@ static int cmdDVS(void)
     }
 
     printDevice(info, profile);
-    printf("Setting DVS routing:\n");
+    printf("%s\n", heading);
     for (NSDictionary *entry in writes) {
         printf("  %s %s  wValue %s\n",
                [entry[@"slot"] UTF8String],
@@ -797,10 +829,11 @@ static int cmdDVS(void)
     }
 
     if (confirmed) {
-        printf("DVS routing applied. Open Serato → Setup → CD/Vinyl and calibrate the DVS decks.\n");
+        printf("%s\n", successMsg);
         return 0;
     }
-    fprintf(stderr, "warning: writes were sent but GET did not confirm the expected DVS indexes.\n");
+    fprintf(stderr, "warning: writes were sent but GET did not confirm the expected indexes.\n");
+    fprintf(stderr, "hint: quit Serato DJ Pro (and the Pioneer Setting Utility), then run this again.\n");
     return 1;
 }
 
@@ -822,10 +855,12 @@ static int saveExtractedProfiles(NSArray *extracted)
     for (NSDictionary *profile in extracted) {
         if (saveProfile(profile, &error)) {
             saved++;
-            NSArray *dvs = dvsWrites(profile);
-            printf("  %s  DVS writes: %lu\n",
+            NSArray *dvs = writesForKey(profile, @"dvs");
+            NSArray *rec = writesForKey(profile, @"record");
+            printf("  %s  DVS writes: %lu  REC writes: %lu\n",
                    [profile[@"name"] UTF8String],
-                   (unsigned long)dvs.count);
+                   (unsigned long)dvs.count,
+                   (unsigned long)rec.count);
         } else {
             fprintf(stderr, "error saving %s: %s\n",
                     [profile[@"name"] UTF8String],
@@ -852,15 +887,20 @@ static int cmdLearn(const char *argv0, const char *subcommand)
 
     printf("Recovered official devices:\n");
     for (NSDictionary *profile in extracted) {
-        NSMutableArray *parts = [NSMutableArray array];
+        NSMutableArray *dvsParts = [NSMutableArray array];
+        NSMutableArray *recParts = [NSMutableArray array];
         for (NSDictionary *entry in profile[@"dvs"]) {
-            [parts addObject:[NSString stringWithFormat:@"%@=%@", entry[@"slot"], entry[@"wValue"]]];
+            [dvsParts addObject:[NSString stringWithFormat:@"%@=%@", entry[@"slot"], entry[@"wValue"]]];
         }
-        printf("  %s  %s:%s  DVS[%s]\n",
+        for (NSDictionary *entry in profile[@"record"]) {
+            [recParts addObject:[NSString stringWithFormat:@"%@=%@", entry[@"slot"], entry[@"wValue"]]];
+        }
+        printf("  %s  %s:%s  DVS[%s]  REC[%s]\n",
                [profile[@"name"] UTF8String],
                [profile[@"vendor_id"] UTF8String],
                [profile[@"product_id"] UTF8String],
-               [parts componentsJoinedByString:@", "].UTF8String);
+               [dvsParts componentsJoinedByString:@", "].UTF8String,
+               [recParts componentsJoinedByString:@", "].UTF8String);
     }
 
     if (subcommand && strcmp(subcommand, "extract") == 0) {
@@ -941,14 +981,14 @@ static int cmdLearn(const char *argv0, const char *subcommand)
     }
 
     releaseDeviceList(devices);
-    printf("\nUse 'dvs' only if the profile lists confirmed DVS wValues from the official tables.\n");
+    printf("\nUse 'dvs' / 'record' only if the profile lists confirmed official wValues.\n");
     return 0;
 }
 
 int main(int argc, const char **argv)
 {
     @autoreleasepool {
-        const char *command = argc >= 2 ? argv[1] : "dvs";
+        const char *command = argc >= 2 ? argv[1] : "apply";
         const char *subcommand = argc >= 3 ? argv[2] : NULL;
 
         if (strcmp(command, "help") == 0 || strcmp(command, "-h") == 0 || strcmp(command, "--help") == 0) {
@@ -958,8 +998,20 @@ int main(int argc, const char **argv)
         if (strcmp(command, "status") == 0) {
             return cmdStatus();
         }
+        if (strcmp(command, "apply") == 0 || strcmp(command, "serato") == 0) {
+            return cmdApply(@[@"dvs", @"record"],
+                            "Setting Serato routing (DVS + Record Mix):",
+                            "Serato routing applied. Open Serato → Setup → CD/Vinyl for DVS, then REC → Mix for the Master.");
+        }
         if (strcmp(command, "dvs") == 0) {
-            return cmdDVS();
+            return cmdApply(@[@"dvs"],
+                            "Setting DVS routing:",
+                            "DVS routing applied. Open Serato → Setup → CD/Vinyl and calibrate the DVS decks.");
+        }
+        if (strcmp(command, "record") == 0) {
+            return cmdApply(@[@"record"],
+                            "Setting Record Mix routing:",
+                            "Record Mix routing applied. In Serato, REC → source Mix — USB 9-10 is MIX(REC OUT) / Master.");
         }
         if (strcmp(command, "learn") == 0) {
             return cmdLearn(argv[0], subcommand);

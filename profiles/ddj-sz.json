@@ -95,5 +95,13 @@
       "wValue": "0x0403",
       "expect_index": 0
     }
+  ],
+  "record": [
+    {
+      "slot": "USB 9-10",
+      "label": "MIX(REC OUT)",
+      "wValue": "0x050a",
+      "expect_index": 0
+    }
   ]
 }

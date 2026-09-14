@@ -168,7 +168,9 @@ def extract_device(mach, sections, symbols, labels, spec: dict) -> dict:
     conv_off = vm_to_off(sections, symbols[spec["conv"]])
     slots = []
     dvs = []
+    record = []
     none_index = labels.index("None") if "None" in labels else -1
+    rec_labels = {"MIX(REC OUT)", "REC OUT", "Master"}
 
     for channel in range(spec["channels"]):
         options = []
@@ -205,6 +207,17 @@ def extract_device(mach, sections, symbols, labels, spec: dict) -> dict:
                 }
             )
 
+        rec = next((item for item in options if item["label"] in rec_labels), None)
+        if rec:
+            record.append(
+                {
+                    "slot": slot_id,
+                    "label": rec["label"],
+                    "wValue": rec["wValue"],
+                    "expect_index": rec["index"],
+                }
+            )
+
     return {
         "name": spec["name"],
         "vendor_id": f"0x{spec['vendor_id']:04x}",
@@ -234,6 +247,7 @@ def extract_device(mach, sections, symbols, labels, spec: dict) -> dict:
         },
         "slots": slots,
         "dvs": dvs,
+        "record": record,
     }
 
 
@@ -302,7 +316,8 @@ def main() -> int:
     if args.list:
         for profile in profiles:
             dvs = ", ".join(f"{e['slot']}={e['wValue']}" for e in profile.get("dvs", []))
-            print(f"{profile['name']}  {profile['vendor_id']}:{profile['product_id']}  DVS[{dvs}]")
+            rec = ", ".join(f"{e['slot']}={e['wValue']}" for e in profile.get("record", []))
+            print(f"{profile['name']}  {profile['vendor_id']}:{profile['product_id']}  DVS[{dvs}]  REC[{rec}]")
         if errors:
             print("warnings:", file=sys.stderr)
             for line in errors:
