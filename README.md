@@ -42,7 +42,7 @@ make
 ./ddj-sz-routing record  # Record Mix only: Master → Serato REC
 ```
 
-**Or download the Apple Silicon binary** from [Releases](https://github.com/kapwebdr/pioneer-ddj-sz-mac-os-tahoe-silicon/releases) (`ddj-sz-routing-macos-arm64`, v0.0.1). It is not notarized. macOS will likely block it.
+**Or download the Apple Silicon binary** from [Releases](https://github.com/kapwebdr/pioneer-ddj-sz-mac-os-tahoe-silicon/releases) (`ddj-sz-routing-macos-arm64`, v0.0.2). It is not notarized. macOS will likely block it.
 
 ```bash
 chmod +x ddj-sz-routing-macos-arm64
@@ -252,7 +252,7 @@ make
 ./ddj-sz-routing record  # Record Mix seul : Master vers Serato REC
 ```
 
-**Ou télécharger le binaire Apple Silicon** dans [Releases](https://github.com/kapwebdr/pioneer-ddj-sz-mac-os-tahoe-silicon/releases) (`ddj-sz-routing-macos-arm64`, v0.0.1). Il n’est pas notarié. macOS va probablement le bloquer.
+**Ou télécharger le binaire Apple Silicon** dans [Releases](https://github.com/kapwebdr/pioneer-ddj-sz-mac-os-tahoe-silicon/releases) (`ddj-sz-routing-macos-arm64`, v0.0.2). Il n’est pas notarié. macOS va probablement le bloquer.
 
 ```bash
 chmod +x ddj-sz-routing-macos-arm64
